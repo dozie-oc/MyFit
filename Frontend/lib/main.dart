@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'auth_state.dart';
 import 'models/models.dart';
@@ -17,7 +19,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiClient.initBaseUrl();
   final authState = AuthState();
-  await authState.restore();
+  unawaited(authState.restore());
   runApp(MyFitApp(authState: authState));
 }
 
@@ -31,7 +33,11 @@ class MyFitApp extends StatelessWidget {
       listenable: authState,
       builder: (context, _) {
         Widget homeWidget;
-        if (!authState.isLoggedIn) {
+        if (authState.restoring) {
+          homeWidget = const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        } else if (!authState.isLoggedIn) {
           homeWidget = LoginScreen(authState: authState);
         } else if (authState.checkingGoal ||
             authState.goalStatus == GoalStatus.loading) {
@@ -58,7 +64,7 @@ class MyFitApp extends StatelessWidget {
             body: ErrorView(
               message: authState.goalError ??
                   'Failed to check fitness goal. Please check your connection and try again.',
-              onRetry: () => authState.checkGoal(),
+              onRetry: () => authState.retry(),
             ),
           );
         } else if (authState.goalStatus == GoalStatus.noGoal) {

@@ -213,42 +213,49 @@ class ApiClient {
 
   // ── CRUD helpers ──────────────────────
 
+  /// Turns "server unreachable" and timeouts into [ApiException], which every
+  /// screen already knows how to show.
+  static Future<http.Response> _send(Future<http.Response> request) async {
+    try {
+      return await request.timeout(_timeout);
+    } on TimeoutException {
+      throw const ApiException(0, 'The server took too long to respond.');
+    } on http.ClientException {
+      throw const ApiException(0, "Can't reach the server. Check your connection.");
+    }
+  }
+
   static Future<dynamic> get(String path,
       [Map<String, String>? params]) async {
-    final res = await http
-        .get(_uri(path, params), headers: await _authHeaders())
-        .timeout(_timeout);
+    final res = await _send(http
+        .get(_uri(path, params), headers: await _authHeaders()));
     return _decode(res, path);
   }
 
   static Future<dynamic> post(String path, Map<String, dynamic> body) async {
-    final res = await http
+    final res = await _send(http
         .post(_uri(path),
-            headers: await _authHeaders(), body: jsonEncode(body))
-        .timeout(_timeout);
+            headers: await _authHeaders(), body: jsonEncode(body)));
     return _decode(res, path);
   }
 
   static Future<dynamic> patch(String path, Map<String, dynamic> body) async {
-    final res = await http
+    final res = await _send(http
         .patch(_uri(path),
-            headers: await _authHeaders(), body: jsonEncode(body))
-        .timeout(_timeout);
+            headers: await _authHeaders(), body: jsonEncode(body)));
     return _decode(res, path);
   }
 
   static Future<dynamic> put(String path, Map<String, dynamic> body) async {
-    final res = await http
+    final res = await _send(http
         .put(_uri(path),
-            headers: await _authHeaders(), body: jsonEncode(body))
-        .timeout(_timeout);
+            headers: await _authHeaders(), body: jsonEncode(body)));
     return _decode(res, path);
   }
 
   static Future<void> delete(String path) async {
-    final res = await http
-        .delete(_uri(path), headers: await _authHeaders())
-        .timeout(_timeout);
+    final res = await _send(http
+        .delete(_uri(path), headers: await _authHeaders()));
     _decode(res, path);
   }
 

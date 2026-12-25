@@ -11,6 +11,8 @@ import os
 os.environ.setdefault("SECRET_KEY", "test-secret-key-at-least-32-characters-long")
 os.environ.setdefault("USDA_API_KEY", "test-usda-key")
 os.environ.setdefault("ENABLE_DEV_ADMIN", "true")
+# App startup creates tables and seeds data; keep that out of myfit.db.
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 import sys
 from pathlib import Path

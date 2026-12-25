@@ -20,8 +20,10 @@ class AuthState extends ChangeNotifier {
   GoalStatus _goalStatus;
   String? _goalError;
   bool _checkingGoal = false;
+  bool _restoring = false;
 
   bool get isLoggedIn => _token != null;
+  bool get restoring => _restoring;
   UserProfile? get user => _user;
   bool get loading => _loading;
   String? get error => _error;
@@ -82,24 +84,45 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Loads the profile and goal for the current token. Only a 401 ends the
+  /// session; any other failure keeps it and shows the retry screen.
+  Future<void> loadSession() async {
+    _goalStatus = GoalStatus.loading;
+    _goalError = null;
+    notifyListeners();
+    try {
+      _user = await ApiClient.me();
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) {
+        await logout();
+        return;
+      }
+      _goalStatus = GoalStatus.error;
+      _goalError = e.message;
+      notifyListeners();
+      return;
+    } catch (e) {
+      _goalStatus = GoalStatus.error;
+      _goalError = 'Connection failed: $e';
+      notifyListeners();
+      return;
+    }
+    await checkGoal();
+  }
+
+  /// Retry from the error screen.
+  Future<void> retry() => _user == null ? loadSession() : checkGoal();
+
   // Restore session on app start
   Future<void> restore() async {
+    _restoring = true;
     _token = await ApiClient.getToken();
+    _restoring = false;
     if (_token != null) {
-      try {
-        _user = await ApiClient.me();
-        await checkGoal();
-      } catch (_) {
-        _token = null;
-        await ApiClient.clearToken();
-        _checkingGoal = false;
-        _goalStatus = GoalStatus.loading;
-      }
+      await loadSession();
     } else {
-      _checkingGoal = false;
-      _goalStatus = GoalStatus.loading;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<bool> login(String username, String password) async {
@@ -108,8 +131,7 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
     try {
       _token = await ApiClient.login(username, password);
-      _user = await ApiClient.me();
-      await checkGoal();
+      await loadSession();
       _loading = false;
       notifyListeners();
       return true;
@@ -132,8 +154,7 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
     try {
       _token = await ApiClient.adminLogin();
-      _user = await ApiClient.me();
-      await checkGoal();
+      await loadSession();
       _loading = false;
       notifyListeners();
       return true;

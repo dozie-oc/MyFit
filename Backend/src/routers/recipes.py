@@ -1,7 +1,9 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import and_, or_
 from sqlmodel import select
 
 from src.dependencies import CurrentUserDep, SessionDep
@@ -41,12 +43,14 @@ def _resolve_recipe_ingredients(
     session: SessionDep,
     user_id: int,
     data: RecipeCreate,
+    keep_food_ids: Collection[int] = (),
+    keep_portion_ids: Collection[int] = (),
 ) -> ResolvedRecipe:
     food_ids = list({ing.food_id for ing in data.ingredients})
     foods = session.exec(
         select(FoodItem).where(
             FoodItem.id.in_(food_ids),
-            *visible_food(user_id),
+            or_(and_(*visible_food(user_id)), FoodItem.id.in_(keep_food_ids)),
         )
     ).all()
     foods_by_id = {f.id: f for f in foods}
@@ -81,6 +85,7 @@ def _resolve_recipe_ingredients(
                 portion_id=ing.portion_id,
                 unit=ing.unit,
                 user_id=user_id,
+                keep_portion_ids=keep_portion_ids,
             )
             nutrition = FoodService.calculate_nutrition_from_grams(
                 food=food,
@@ -98,6 +103,7 @@ def _resolve_recipe_ingredients(
                 food_id=food.id,
                 portion_id=ing.portion_id,
                 user_id=user_id,
+                keep_portion_ids=keep_portion_ids,
             )
         unit = portion.unit if portion else (ing.unit or "g")
 
@@ -388,11 +394,17 @@ def update_recipe(
         exclude_food_id=food.id,
     )
 
-    res = _resolve_recipe_ingredients(session, current_user.id, data)
-
     old_ings = session.exec(
         select(RecipeIngredient).where(RecipeIngredient.recipe_food_id == food.id)
     ).all()
+    res = _resolve_recipe_ingredients(
+        session,
+        current_user.id,
+        data,
+        keep_food_ids={i.ingredient_food_id for i in old_ings},
+        keep_portion_ids={i.portion_id for i in old_ings if i.portion_id},
+    )
+
     for old_ing in old_ings:
         session.delete(old_ing)
 

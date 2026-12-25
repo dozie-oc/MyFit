@@ -1,6 +1,8 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from src.models import FoodItem, FoodPortion
@@ -492,13 +494,16 @@ class FoodService:
         food_id: int,
         portion_id: int,
         user_id: int | None = None,
+        keep_portion_ids: Collection[int] = (),
     ) -> FoodPortion | None:
         conds = [
             FoodPortion.id == portion_id,
             FoodPortion.food_id == food_id,
         ]
         if user_id is not None:
-            conds.append(visible_portion(user_id))
+            conds.append(
+                or_(visible_portion(user_id), FoodPortion.id.in_(keep_portion_ids))
+            )
         else:
             conds.append(FoodPortion.user_id.is_(None))
 
@@ -736,6 +741,7 @@ class FoodService:
         portion_id: int | None,
         unit: str | None,
         user_id: int | None = None,
+        keep_portion_ids: Collection[int] = (),
     ) -> float:
 
         if portion_id is not None:
@@ -744,6 +750,7 @@ class FoodService:
                 food_id=food_id,
                 portion_id=portion_id,
                 user_id=user_id,
+                keep_portion_ids=keep_portion_ids,
             )
 
             if portion is None:

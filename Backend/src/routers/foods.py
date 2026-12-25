@@ -60,6 +60,7 @@ def build_food_responses(
         portion_conds.append(visible_portion(user_id))
     else:
         portion_conds.append(FoodPortion.user_id.is_(None))
+        portion_conds.append(FoodPortion.deleted_at.is_(None))
 
     portions = session.exec(
         select(FoodPortion)
@@ -470,6 +471,7 @@ def add_personal_portion(
         select(FoodPortion).where(
             FoodPortion.food_id == food_id,
             FoodPortion.user_id == current_user.id,
+            FoodPortion.deleted_at.is_(None),
             func.lower(FoodPortion.name) == data.name.lower(),
         )
     ).first()
@@ -506,6 +508,7 @@ def delete_personal_portion(
         select(FoodPortion).where(
             FoodPortion.id == portion_id,
             FoodPortion.user_id == current_user.id,
+            FoodPortion.deleted_at.is_(None),
         )
     ).first()
     if portion is None:
@@ -514,7 +517,8 @@ def delete_personal_portion(
             detail="Portion not found.",
         )
 
-    session.delete(portion)
+    portion.deleted_at = datetime.now(timezone.utc)
+    session.add(portion)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -645,7 +649,7 @@ async def search_usda_foods(
                 ),
             ) from exc
 
-        if exc.status_code >= 500:
+        if exc.status_code is None or exc.status_code >= 500:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -768,7 +772,7 @@ async def import_usda_food(
                 ),
             ) from exc
 
-        if exc.status_code >= 500:
+        if exc.status_code is None or exc.status_code >= 500:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(

@@ -363,7 +363,9 @@ class _CalendarStripState extends State<_CalendarStrip> {
     super.dispose();
   }
 
-  DateTime _mondayOf(DateTime d) => d.subtract(Duration(days: d.weekday - 1));
+  // Midnight, so strip dates compare equal to the (time-stripped) selected date.
+  DateTime _mondayOf(DateTime d) =>
+      DateTime(d.year, d.month, d.day - (d.weekday - 1));
 
   void _scrollToSelected() {
     if (!_scrollCtrl.hasClients) return;
@@ -404,7 +406,8 @@ class _CalendarStripState extends State<_CalendarStrip> {
                         horizontal: 8, vertical: 4),
                     itemCount: totalDays,
                     itemBuilder: (_, i) {
-                      final d = start.add(Duration(days: i));
+                      final d =
+                          DateTime(start.year, start.month, start.day + i);
                       return _StripCell(
                         date: d,
                         isSelected: d == widget.selectedDate,

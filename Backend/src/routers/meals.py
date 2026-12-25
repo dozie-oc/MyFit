@@ -1,6 +1,7 @@
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import and_, or_
 from sqlmodel import Session, select
 
 from src.dependencies import CurrentUserDep, SessionDep
@@ -435,11 +436,24 @@ def update_meal(
             detail="Meal not found",
         )
 
+    existing_items = session.exec(
+        select(MealItem).where(
+            MealItem.meal_id == meal.id,
+            MealItem.deleted_at.is_(None),
+        )
+    ).all()
+    # Foods/portions already in this meal stay usable even if deleted since.
+    keep_food_ids = {item.food_id for item in existing_items}
+    keep_portion_ids = {i.portion_id for i in existing_items if i.portion_id}
+
     unique_food_ids = {item.food_id for item in meal_data.items}
     foods = session.exec(
         select(FoodItem).where(
             FoodItem.id.in_(unique_food_ids),
-            *visible_food(current_user.id, include_hidden=True),
+            or_(
+                and_(*visible_food(current_user.id, include_hidden=True)),
+                FoodItem.id.in_(keep_food_ids),
+            ),
         )
     ).all()
     foods_by_id = {food.id: food for food in foods}
@@ -470,6 +484,7 @@ def update_meal(
                 portion_id=item_data.portion_id,
                 unit=item_data.unit,
                 user_id=current_user.id,
+                keep_portion_ids=keep_portion_ids,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -488,6 +503,7 @@ def update_meal(
                 food_id=food.id,
                 portion_id=item_data.portion_id,
                 user_id=current_user.id,
+                keep_portion_ids=keep_portion_ids,
             )
 
         unit = portion.unit if portion else (item_data.unit or "g")
@@ -523,12 +539,6 @@ def update_meal(
         meal.meal_type = meal_data.meal_type
 
     now = datetime.now(timezone.utc)
-    existing_items = session.exec(
-        select(MealItem).where(
-            MealItem.meal_id == meal.id,
-            MealItem.deleted_at.is_(None),
-        )
-    ).all()
     for existing_item in existing_items:
         existing_item.deleted_at = now
         session.add(existing_item)

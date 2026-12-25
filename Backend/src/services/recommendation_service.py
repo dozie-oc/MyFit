@@ -24,7 +24,16 @@ from src.models import (
 )
 from src.schemas import RecommendationItem, RecommendationResponse
 from src.services.exercise_access import visible_exercise
-from src.services.food_access import _word_in_text, matches_avoid, parse_avoid_terms
+from src.services.food_access import (
+    DAIRY,
+    EGGS,
+    FISH,
+    MEAT,
+    SHELLFISH,
+    _word_in_text,
+    matches_avoid,
+    parse_avoid_terms,
+)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -76,18 +85,11 @@ GOAL_EXERCISE_CATEGORY: dict[str, list[str]] = {
     "get_stronger": ["strength"],
 }
 
-# Dietary classification keywords
-MEAT_POULTRY_KEYWORDS: set[str] = {
-    "chicken", "beef", "pork", "turkey", "bacon", "steak", "lamb", "duck",
-    "sausage", "ham", "veal", "meat"
-}
-SEAFOOD_KEYWORDS: set[str] = {
-    "fish", "salmon", "tuna", "shrimp", "seafood", "cod", "tilapia",
-    "trout", "crab", "lobster", "sardine", "mackerel"
-}
-DAIRY_EGG_KEYWORDS: set[str] = {
-    "egg", "yogurt", "milk", "cheese", "butter", "whey", "cream",
-    "casein", "mayonnaise"
+# Foods excluded by each diet (food groups are shared with the avoid list)
+DIET_EXCLUDES: dict[str, set[str]] = {
+    "vegan": MEAT | FISH | SHELLFISH | DAIRY | EGGS | {"honey"},
+    "vegetarian": MEAT | FISH | SHELLFISH,
+    "pescatarian": MEAT,
 }
 
 
@@ -129,17 +131,8 @@ def _is_food_allowed(food_name: str, dietary_pref: str, avoid_list: list[str]) -
     if matches_avoid(lower, avoid_list):
         return False
 
-    if dietary_pref == "vegan":
-        animal_keywords = MEAT_POULTRY_KEYWORDS | SEAFOOD_KEYWORDS | DAIRY_EGG_KEYWORDS
-        if any(_word_in_text(kw, lower) for kw in animal_keywords):
-            return False
-    elif dietary_pref == "vegetarian":
-        meat_fish = MEAT_POULTRY_KEYWORDS | SEAFOOD_KEYWORDS
-        if any(_word_in_text(kw, lower) for kw in meat_fish):
-            return False
-    elif dietary_pref == "pescatarian":
-        if any(_word_in_text(kw, lower) for kw in MEAT_POULTRY_KEYWORDS):
-            return False
+    if any(_word_in_text(kw, lower) for kw in DIET_EXCLUDES.get(dietary_pref, ())):
+        return False
 
     return True
 

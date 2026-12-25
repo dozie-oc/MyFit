@@ -2386,3 +2386,21 @@ def test_36_cardio_and_bodyweight_prescriptions_stay_within_reasonable_bounds(
 
 
 
+
+
+def test_workout_session_notes_are_saved(client, auth_headers):
+    created = client.post(
+        "/exercises/sessions",
+        json={"date": date.today().isoformat(), "notes": "legs"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201
+    assert created.json()["notes"] == "legs"
+
+    updated = client.patch(
+        f"/exercises/sessions/{created.json()['id']}",
+        json={"notes": "legs and core"},
+        headers=auth_headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["notes"] == "legs and core"

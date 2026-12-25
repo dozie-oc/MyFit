@@ -75,6 +75,8 @@ def create_db_and_tables() -> None:
             "ALTER TABLE habits ADD COLUMN is_archived BOOLEAN DEFAULT 0",
             "ALTER TABLE habit ADD COLUMN archived_at DATETIME",
             "ALTER TABLE habits ADD COLUMN archived_at DATETIME",
+            "ALTER TABLE foodportion ADD COLUMN deleted_at DATETIME",
+            "ALTER TABLE workoutsession ADD COLUMN notes VARCHAR(500)",
         ]
         for migration in _safe_alter_table_migrations:
             try:

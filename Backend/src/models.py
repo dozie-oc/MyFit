@@ -331,6 +331,9 @@ class FoodPortion(SQLModel, table=True):
     )
 
 
+    # Soft delete, so meals logged with this portion stay editable.
+    deleted_at: datetime | None = None
+
     # NULL = shared portion; otherwise a personal portion for that user.
     user_id: int | None = Field(
         default=None,
@@ -595,6 +598,8 @@ class WorkoutSession(SQLModel, table=True):
         default="active",
         max_length=20,
     )
+
+    notes: str | None = Field(default=None, max_length=500)
 
     created_at: datetime = Field(default_factory=utc_now)
 

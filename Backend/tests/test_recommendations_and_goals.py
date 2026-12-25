@@ -507,3 +507,44 @@ def test_13_and_14_recommendation_action_and_refresh(client, session, auth_heade
             assert data2["meal_type"] != "breakfast"
         else:
             assert data2["type"] == "exercise"
+
+
+@pytest.mark.parametrize(
+    "diet, blocked, allowed",
+    [
+        (
+            "vegan",
+            ["Scrambled Eggs", "Anchovies", "Buttermilk", "Honey", "Mayonnaise"],
+            ["Eggplant, raw", "Tofu", "Oatmeal", "Chickpeas"],
+        ),
+        (
+            "vegetarian",
+            ["Sausages", "Sardines in oil", "Hamburger patty", "Scallops, raw"],
+            ["Boiled Egg", "Greek Yogurt"],
+        ),
+        ("pescatarian", ["Pork chops"], ["Salmon Fillet"]),
+    ],
+)
+def test_diet_matches_plurals_and_whole_words(diet, blocked, allowed):
+    from src.services.recommendation_service import _is_food_allowed
+
+    assert [n for n in blocked if _is_food_allowed(n, diet, [])] == []
+    assert [n for n in allowed if not _is_food_allowed(n, diet, [])] == []
+
+
+@pytest.mark.parametrize(
+    "term, blocked, allowed",
+    [
+        ("fish", ["Salmon Fillet", "Anchovies"], ["Chicken Breast", "Shrimp"]),
+        ("seafood", ["Salmon Fillet", "Shrimps"], ["Chicken Breast"]),
+        ("gluten", ["Oatmeal", "Oats", "Noodles"], ["Rice", "Buckwheat"]),
+        ("dairy", ["Buttermilk"], ["Butternut squash"]),
+        ("strawberry", ["Strawberries"], ["Blueberries"]),
+        ("anchovies", ["Anchovy paste"], []),
+    ],
+)
+def test_avoid_list_covers_food_groups(term, blocked, allowed):
+    from src.services.food_access import matches_avoid
+
+    assert [n for n in blocked if not matches_avoid(n, [term])] == []
+    assert [n for n in allowed if matches_avoid(n, [term])] == []

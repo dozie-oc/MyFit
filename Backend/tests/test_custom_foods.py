@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel
@@ -628,3 +629,88 @@ def test_copy_meal(client: TestClient, user_a, user_b):
     # Daily summary on target date was recalculated
     summary = client.get("/summary/2026-10-21", headers=user_a).json()
     assert summary["calories_in"] == 350.0
+
+
+# ── Deleted foods and portions stay usable where already logged ───────
+
+
+def test_meal_with_deleted_food_can_be_edited_but_not_logged_again(client, user_a):
+    uid = _user_id(client, user_a)
+    stew = _add_food(name="Stew", user_id=uid, kind="custom")
+    rice = _add_food(name="Rice")
+    meal_id = _meal(client, user_a, {"food_id": stew, "quantity": 100, "unit": "g"}).json()["id"]
+    other_id = _meal(client, user_a, {"food_id": rice, "quantity": 100, "unit": "g"}).json()["id"]
+    assert client.delete(f"/foods/custom/{stew}", headers=user_a).status_code == 204
+
+    items = [
+        {"food_id": stew, "quantity": 100, "unit": "g"},
+        {"food_id": rice, "quantity": 150, "unit": "g"},
+    ]
+    res = client.put(f"/meals/{meal_id}", json={"items": items}, headers=user_a)
+    assert res.status_code == 200
+    assert res.json()["calories"] == 250.0
+
+    # Still gone for new meals and for meals that never contained it
+    assert _meal(client, user_a, items[0]).status_code == 400
+    res = client.put(f"/meals/{other_id}", json={"items": items}, headers=user_a)
+    assert res.status_code == 400
+
+
+def test_meal_with_deleted_portion_keeps_its_weight(client, user_a):
+    rice = _add_food(name="Rice")
+
+    def add_portion(name, grams):
+        return client.post(
+            f"/foods/{rice}/portions", json={"name": name, "grams": grams}, headers=user_a
+        )
+
+    bowl = add_portion("bowl", 200).json()["id"]
+    item = {"food_id": rice, "portion_id": bowl, "quantity": 1}
+    meal_id = _meal(client, user_a, item).json()["id"]
+    assert client.delete(f"/foods/portions/{bowl}", headers=user_a).status_code == 204
+
+    # A portion added afterwards must not take over the deleted one's id
+    assert add_portion("mug", 300).json()["id"] != bowl
+    res = client.put(f"/meals/{meal_id}", json={"items": [item]}, headers=user_a)
+    assert res.status_code == 200
+    assert res.json()["items"][0]["gram_weight"] == 200.0
+
+    # Hidden everywhere else, and its name is free again
+    assert _meal(client, user_a, item).status_code == 400
+    portions = client.get(f"/foods/{rice}", headers=user_a).json()["portions"]
+    assert bowl not in [p["id"] for p in portions]
+    assert client.delete(f"/foods/portions/{bowl}", headers=user_a).status_code == 404
+    assert add_portion("bowl", 210).status_code == 201
+
+
+def test_recipe_with_deleted_ingredient_can_be_edited(client, user_a):
+    beans = _add_food(name="Beans", user_id=_user_id(client, user_a), kind="custom")
+    body = {
+        "name": "Pot",
+        "servings": 2,
+        "ingredients": [{"food_id": beans, "quantity": 100, "unit": "g"}],
+    }
+    recipe_id = client.post("/recipes", json=body, headers=user_a).json()["food_id"]
+    assert client.delete(f"/foods/custom/{beans}", headers=user_a).status_code == 204
+
+    res = client.put(f"/recipes/{recipe_id}", json={**body, "servings": 4}, headers=user_a)
+    assert res.status_code == 200
+    assert res.json()["portion_grams"] == 25.0
+
+    res = client.post("/recipes", json={**body, "name": "Pot 2"}, headers=user_a)
+    assert res.status_code == 400
+
+
+# ── USDA outages ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError])
+def test_usda_unreachable_returns_503(client, user_a, monkeypatch, error):
+    async def unreachable(self, request, **kwargs):
+        raise error("unreachable", request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", unreachable)
+
+    search = client.get("/foods/usda/search", params={"q": "banana"}, headers=user_a)
+    assert search.status_code == 503
+    assert client.post("/foods/usda/1/import", headers=user_a).status_code == 503
