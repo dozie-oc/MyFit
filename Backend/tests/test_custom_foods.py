@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -717,3 +719,66 @@ def test_usda_unreachable_returns_503(client, user_a, monkeypatch, error):
     search = client.get("/foods/usda/search", params={"q": "banana"}, headers=user_a)
     assert search.status_code == 503
     assert client.post("/foods/usda/1/import", headers=user_a).status_code == 503
+
+
+# ── Recent foods ─────────────────────────────────────
+
+
+def _recent(client, headers):
+    res = client.get("/foods/recent", headers=headers)
+    assert res.status_code == 200
+    return res.json()
+
+
+def _days_ago(days):
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def test_recent_foods_rank_by_how_often_and_how_lately(client, user_a, user_b):
+    daily, once, old, never = (
+        _add_food(name=name) for name in ("Tea", "Cake", "Soup", "Zucchini")
+    )
+    for days in (1, 2, 3):
+        _meal(client, user_a, {"food_id": daily, "quantity": 200, "unit": "ml"}, _days_ago(days))
+        # Logged as often, but long ago.
+        _meal(client, user_a, {"food_id": old, "quantity": 300, "unit": "g"}, _days_ago(days + 60))
+    _meal(client, user_a, {"food_id": once, "quantity": 80, "unit": "g"}, _days_ago(0))
+    _meal(client, user_a, {"food_id": never, "quantity": 80, "unit": "g"}, _days_ago(200))
+
+    assert [r["food"]["name"] for r in _recent(client, user_a)] == ["Tea", "Cake", "Soup"]
+    assert _recent(client, user_b) == []
+
+
+def test_recent_foods_remember_the_last_amount(client, user_a):
+    food_id = _add_food(name="Rice")
+    cup = _add_portion(food_id=food_id, name="1 cup", quantity=1, unit="cup", gram_weight=195)
+    _meal(client, user_a, {"food_id": food_id, "quantity": 2, "portion_id": cup}, _days_ago(1))
+    # Entered later, but eaten earlier.
+    _meal(client, user_a, {"food_id": food_id, "quantity": 90, "unit": "g"}, _days_ago(5))
+
+    [recent] = _recent(client, user_a)
+    assert (recent["quantity"], recent["portion_id"]) == (2, cup)
+
+    # The portion is deleted: offer the same weight instead.
+    with Session(engine) as session:
+        session.delete(session.get(FoodPortion, cup))
+        session.commit()
+    [recent] = _recent(client, user_a)
+    assert (recent["quantity"], recent["unit"], recent["portion_id"]) == (390, "g", None)
+
+
+def test_recent_foods_leave_out_deleted_and_quick_foods(client, user_a):
+    custom = client.post(
+        "/foods/custom", json={"name": "Pie", "calories": 300}, headers=user_a
+    ).json()["id"]
+    quick = _add_food(name="Estimate", kind="quick", user_id=_user_id(client, user_a))
+    kept = _add_food(name="Bread")
+    meals = [
+        _meal(client, user_a, {"food_id": food_id, "quantity": 50, "unit": "g"}, _days_ago(1))
+        for food_id in (custom, quick, kept)
+    ]
+    assert client.delete(f"/foods/custom/{custom}", headers=user_a).status_code in (200, 204)
+    assert [r["food"]["name"] for r in _recent(client, user_a)] == ["Bread"]
+
+    client.delete(f"/meals/{meals[2].json()['id']}", headers=user_a)
+    assert _recent(client, user_a) == []

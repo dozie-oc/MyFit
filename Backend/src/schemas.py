@@ -129,6 +129,15 @@ class FoodItemOut(BaseModel):
     )
 
 
+class RecentFoodOut(BaseModel):
+    """A food the user logs often, with the amount they had last time."""
+
+    food: FoodItemOut
+    quantity: float
+    unit: str
+    portion_id: int | None = None
+
+
 class CustomFoodCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     basis: Literal["serving", "per_100g"] = "serving"

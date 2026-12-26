@@ -338,6 +338,12 @@ class ApiClient {
     return _list(res, FoodItem.fromJson);
   }
 
+  /// The foods the user logs most, each with the amount they had last time.
+  static Future<List<RecentFood>> getRecentFoods() async {
+    final res = await get('/foods/recent');
+    return _list(res, RecentFood.fromJson);
+  }
+
   static Future<FoodItem> getFood(int id) async {
     final res = await get('/foods/$id');
     return FoodItem.fromJson(res as Map<String, dynamic>);

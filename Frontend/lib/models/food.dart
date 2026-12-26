@@ -113,3 +113,25 @@ class CustomFoodInput {
         'fat': fat,
       };
 }
+
+/// A food the user logs often, with the amount they had last time.
+class RecentFood {
+  final FoodItem food;
+  final double quantity;
+  final String unit;
+  final int? portionId;
+
+  const RecentFood({
+    required this.food,
+    required this.quantity,
+    this.unit = 'g',
+    this.portionId,
+  });
+
+  factory RecentFood.fromJson(Map<String, dynamic> json) => RecentFood(
+        food: FoodItem.fromJson(json['food'] as Map<String, dynamic>),
+        quantity: (json['quantity'] as num).toDouble(),
+        unit: json['unit'] as String? ?? 'g',
+        portionId: (json['portion_id'] as num?)?.toInt(),
+      );
+}

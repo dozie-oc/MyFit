@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func
@@ -6,7 +6,7 @@ from sqlmodel import select
 
 from src.config import settings
 from src.dependencies import CurrentUserDep, SessionDep
-from src.models import FoodItem, FoodPortion, UserGoal
+from src.models import FoodItem, FoodPortion, Meal, MealItem, UserGoal
 from src.schemas import (
     CustomFoodCreate,
     CustomFoodUpdate,
@@ -14,6 +14,7 @@ from src.schemas import (
     FoodPortionOut,
     FoodSearchResult,
     PersonalPortionCreate,
+    RecentFoodOut,
 )
 from src.services.food_access import (
     matches_avoid,
@@ -32,6 +33,10 @@ router = APIRouter(
     prefix="/foods",
     tags=["Foods"],
 )
+
+
+# How far back to look for the foods a user logs often.
+RECENT_FOOD_DAYS = 90
 
 
 # ============================================================
@@ -157,6 +162,76 @@ def get_foods(
     ).all()
 
     return build_food_responses(session, foods, user_id=current_user.id)
+
+
+@router.get(
+    "/recent",
+    response_model=list[RecentFoodOut],
+)
+def get_recent_foods(
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+    ),
+):
+    """
+    Return the foods this user logs most, favouring the last few weeks, each
+    with the amount they had last time.
+    """
+
+    today = date.today()
+
+    logged = session.exec(
+        select(MealItem, Meal.date)
+        .join(Meal, Meal.id == MealItem.meal_id)
+        .join(FoodItem, FoodItem.id == MealItem.food_id)
+        .where(
+            Meal.user_id == current_user.id,
+            Meal.deleted_at.is_(None),
+            MealItem.deleted_at.is_(None),
+            Meal.date >= today - timedelta(days=RECENT_FOOD_DAYS),
+            *visible_food(current_user.id),
+        )
+        .order_by(Meal.date.desc(), MealItem.id.desc())
+    ).all()
+
+    latest: dict[int, MealItem] = {}
+    scores: dict[int, float] = {}
+    for item, logged_on in logged:
+        latest.setdefault(item.food_id, item)
+        # A log counts half as much for every two weeks that pass.
+        age_days = max(0, (today - logged_on).days)
+        scores[item.food_id] = scores.get(item.food_id, 0) + 0.5 ** (age_days / 14)
+
+    food_ids = sorted(latest, key=lambda food_id: scores[food_id], reverse=True)[:limit]
+    foods = {
+        food.id: food
+        for food in build_food_responses(
+            session,
+            session.exec(select(FoodItem).where(FoodItem.id.in_(food_ids))).all(),
+            user_id=current_user.id,
+        )
+    }
+
+    recent = []
+    for food_id in food_ids:
+        food, item = foods[food_id], latest[food_id]
+        # The portion may have been deleted since; the weight still holds.
+        portion_gone = item.portion_id is not None and all(
+            portion.id != item.portion_id for portion in food.portions
+        )
+        recent.append(
+            RecentFoodOut(
+                food=food,
+                quantity=item.gram_weight if portion_gone else item.quantity,
+                unit="g" if portion_gone else item.unit,
+                portion_id=None if portion_gone else item.portion_id,
+            )
+        )
+    return recent
 
 
 @router.get(

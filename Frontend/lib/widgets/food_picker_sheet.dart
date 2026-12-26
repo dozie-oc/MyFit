@@ -82,6 +82,8 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
   late final TextEditingController _qtyCtrl;
 
   List<FoodItem>? _foods;
+  Map<int, RecentFood> _recent = const {};
+  late final Future<void> _recentLoaded;
   FoodItem? _selected;
   FoodPortion? _selectedPortion;
   String _selectedUnit = 'g';
@@ -113,12 +115,21 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
             ? (_selectedPortion!.quantity > 0 ? _selectedPortion!.quantity : 1.0)
             : (_selectedUnit == 'g' || _selectedUnit == 'ml' ? 100.0 : 1.0));
     _qtyCtrl = TextEditingController(text: _formatNumber(initialQty));
+    _recentLoaded = _loadRecent();
     _fetchFoods(q);
   }
 
+  Future<void> _loadRecent() async {
+    try {
+      final recent = await ApiClient.getRecentFoods();
+      _recent = {for (final r in recent) r.food.id: r};
+    } catch (_) {
+      // Only a shortcut: the full food list still works without it.
+    }
+  }
+
   String _formatNumber(double val) {
-    if (val == val.roundToDouble()) return val.toInt().toString();
-    return val.toStringAsFixed(1);
+    return val.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
   Future<void> _fetchFoods(String query) async {
@@ -127,9 +138,16 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
       final raw = query.isEmpty
           ? await ApiClient.getFoods()
           : await ApiClient.getFoods(query);
-      final filtered = widget.excludeRecipes
-          ? raw.where((f) => f.kind != 'recipe').toList()
-          : raw;
+      await _recentLoaded;
+      // Foods the user logs often come first, then the rest alphabetically.
+      final fetched = {for (final f in raw) f.id: f};
+      final recent = _recent.values
+          .map((r) => fetched[r.food.id] ?? r.food)
+          .where((f) => f.name.toLowerCase().contains(query.toLowerCase()));
+      final filtered = [
+        ...recent,
+        ...raw.where((f) => !_recent.containsKey(f.id)),
+      ].where((f) => !widget.excludeRecipes || f.kind != 'recipe').toList();
       if (mounted) {
         setState(() {
           _foods = filtered;
@@ -165,6 +183,24 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
     super.dispose();
   }
 
+  FoodPortion? _portionOf(FoodItem food, int? portionId) {
+    for (final p in food.portions) {
+      if (p.id == portionId) return p;
+    }
+    return null;
+  }
+
+  String _lastAmount(RecentFood recent) {
+    final portion = _portionOf(recent.food, recent.portionId);
+    final quantity = _formatNumber(recent.quantity);
+    if (portion == null) {
+      return 'Last time: $quantity ${normalizeDirectUnit(recent.unit)}';
+    }
+    return recent.quantity == portion.quantity
+        ? 'Last time: ${portion.name}'
+        : 'Last time: $quantity × ${portion.name}';
+  }
+
   Future<void> _selectFood(FoodItem f) async {
     if (f.avoided) {
       final proceed = await showDialog<bool>(
@@ -187,8 +223,15 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
       );
       if (proceed != true || !mounted) return;
     }
+    final last = _recent[f.id];
     setState(() {
       _selected = f;
+      if (last != null) {
+        _selectedPortion = _portionOf(f, last.portionId);
+        _selectedUnit = normalizeDirectUnit(last.unit);
+        _qtyCtrl.text = _formatNumber(last.quantity);
+        return;
+      }
       _selectedPortion = f.portions.isNotEmpty ? f.portions.first : null;
       _selectedUnit = 'g';
       _qtyCtrl.text = _selectedPortion != null
@@ -404,7 +447,7 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
               const LinearProgressIndicator()
             else if (_foods != null)
               Container(
-                constraints: const BoxConstraints(maxHeight: 180),
+                constraints: const BoxConstraints(maxHeight: 240),
                 decoration: BoxDecoration(
                   border: Border.all(color: const Color(0xFFE5E7EB)),
                   borderRadius: BorderRadius.circular(8),
@@ -447,9 +490,18 @@ class _FoodPickerSheetState extends State<FoodPickerSheet> {
                     }
                     final f = _foods![i];
                     final isSelected = _selected?.id == f.id;
+                    final recent = _recent[f.id];
                     return ListTile(
                       dense: true,
                       selected: isSelected,
+                      leading: recent == null
+                          ? null
+                          : const Icon(Icons.history,
+                              size: 18, color: Color(0xFF6B7280)),
+                      subtitle: recent == null
+                          ? null
+                          : Text(_lastAmount(recent),
+                              style: const TextStyle(fontSize: 11)),
                       title: Row(
                         children: [
                           Expanded(
