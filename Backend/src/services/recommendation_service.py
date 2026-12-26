@@ -97,7 +97,7 @@ DIET_EXCLUDES: dict[str, set[str]] = {
 # NUTRITION & TARGET HELPERS
 # ──────────────────────────────────────────────────────────────────────
 
-def _calculate_targets(user: User, goal: UserGoal | None) -> tuple[int, int]:
+def calculate_targets(user: User, goal: UserGoal | None) -> tuple[int, int]:
     """Calculate daily calorie and protein targets based on goal, weight, and activity level."""
     weight_kg = user.weight or 70.0
     weight_kg = max(40.0, min(weight_kg, 200.0))
@@ -468,7 +468,7 @@ def get_recommendation(
     )
 
     # ── Target calculation ──────────────────────────────────────
-    cal_target, protein_target = _calculate_targets(user, goal)
+    cal_target, protein_target = calculate_targets(user, goal)
     cal_remaining = max(0.0, cal_target - total_cal)
     protein_remaining = max(0.0, protein_target - total_protein)
 

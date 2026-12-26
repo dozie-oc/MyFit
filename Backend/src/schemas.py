@@ -950,6 +950,14 @@ class DailySummaryOut(BaseModel):
     net_calories: int
 
 
+class DailyProgressOut(DailySummaryOut):
+    """A day's summary alongside the user's current daily targets."""
+
+    # None until the user's weight is known, since targets depend on it.
+    calorie_target: int | None = None
+    protein_target: int | None = None
+
+
 # ============================================================
 # USER GOAL
 # ============================================================

@@ -8,8 +8,10 @@ from src.models import (
     DailySummary,
     Exercise,
     Meal,
+    UserGoal,
 )
-from src.schemas import DailySummaryOut
+from src.schemas import DailyProgressOut, DailySummaryOut
+from src.services.recommendation_service import calculate_targets
 
 
 router = APIRouter(
@@ -125,7 +127,7 @@ def calculate_daily_summary(
 
 @router.get(
     "/{summary_date}",
-    response_model=DailySummaryOut
+    response_model=DailyProgressOut
 )
 def get_daily_summary(
     summary_date: date,
@@ -150,7 +152,21 @@ def get_daily_summary(
             summary_date
         )
 
-    return summary
+    calorie_target = protein_target = None
+    if current_user.weight:
+        goal = session.exec(
+            select(UserGoal).where(UserGoal.user_id == current_user.id)
+        ).first()
+        calorie_target, protein_target = calculate_targets(current_user, goal)
+
+    return DailyProgressOut(
+        date=summary.date,
+        calories_in=summary.calories_in,
+        calories_out=summary.calories_out,
+        net_calories=summary.net_calories,
+        calorie_target=calorie_target,
+        protein_target=protein_target,
+    )
 
 
 @router.get(

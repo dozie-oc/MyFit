@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
+import '../widgets/delete_dialog.dart';
 import 'custom_exercise_screen.dart';
 import 'recommendation_sheet.dart';
 import '../main.dart' show TabActivatedNotifier;
@@ -333,10 +334,14 @@ class _ExerciseCard extends StatelessWidget {
                       const SizedBox(width: 10),
                       GestureDetector(
                         onTap: () async {
-                          try {
-                            await ApiClient.deleteExercise(exercise.id);
-                            onDeleted();
-                          } catch (_) {}
+                          final deleted = await showDeleteDialog(
+                            context,
+                            title: 'Delete this exercise?',
+                            message: "$name on $date. This can't be undone.",
+                            onDelete: () =>
+                                ApiClient.deleteExercise(exercise.id),
+                          );
+                          if (deleted) onDeleted();
                         },
                         child: const Icon(Icons.delete_outline,
                             size: 18, color: Color(0xFF9CA3AF)),
@@ -626,15 +631,18 @@ class _LogExerciseSheetState extends State<_LogExerciseSheet> {
         _selectCatalogItem(updated);
       }
     } else if (action == 'delete') {
-      try {
-        await ApiClient.deleteCustomExercise(item.id);
-        if (mounted) {
-          if (_selectedCatalogId == item.id) {
-            setState(() => _selectedCatalogId = null);
-          }
-          await _loadCatalog();
-        }
-      } catch (_) {}
+      final deleted = await showDeleteDialog(
+        context,
+        title: 'Delete "${item.name}"?',
+        message: "It won't be offered any more. Workouts you've already "
+            'logged with it are kept.',
+        onDelete: () => ApiClient.deleteCustomExercise(item.id),
+      );
+      if (!deleted || !mounted) return;
+      if (_selectedCatalogId == item.id) {
+        setState(() => _selectedCatalogId = null);
+      }
+      await _loadCatalog();
     }
   }
 
@@ -1147,7 +1155,9 @@ class _TrainingAdequacyBannerState extends State<_TrainingAdequacyBanner> {
 
   void _onDataChanged() {
     if (mounted) {
-      setState(() => _future = ApiClient.getTrainingAdequacy());
+      setState(() {
+        _future = ApiClient.getTrainingAdequacy();
+      });
     }
   }
 

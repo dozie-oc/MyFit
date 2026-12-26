@@ -34,6 +34,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       DataScope.exercises,
       DataScope.habits,
       DataScope.goal,
+      DataScope.profile, // targets depend on the user's weight
     });
     widget.tabNotifier?.addListener(_onTabActivated);
   }
@@ -115,7 +116,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       _future = _load();
     });
-    await _future;
+    try {
+      await _future;
+    } catch (_) {
+      // The FutureBuilder shows the error.
+    }
   }
 
   void _selectDate(DateTime d) {
@@ -155,74 +160,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
           floatingActionButton: hasActivity
               ? const RecommendationFAB()
               : null,
-          body: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              // ── App bar + calendar strip ─────────────
-              SliverAppBar(
-                backgroundColor: Colors.white,
-                surfaceTintColor: Colors.transparent,
-                pinned: true,
-                expandedHeight: 140,
-                elevation: 0,
-                titleSpacing: 0,
-                flexibleSpace: FlexibleSpaceBar(
-                  collapseMode: CollapseMode.pin,
-                  background: Column(
+          body: RefreshIndicator(
+            onRefresh: _handleRefresh,
+            // Drop the spinner just below the pinned app bar.
+            edgeOffset: MediaQuery.paddingOf(context).top +
+                kToolbarHeight +
+                _CalendarStrip.height,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                // ── App bar + calendar strip ─────────────
+                SliverAppBar(
+                  backgroundColor: Colors.white,
+                  surfaceTintColor: Colors.transparent,
+                  pinned: true,
+                  elevation: 0,
+                  centerTitle: false,
+                  title: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Top title area
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 52, 16, 0),
-                        child: Row(
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _greeting(),
-                                  style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF111827)),
-                                ),
-                                Text(
-                                  _humanDate(_selectedDate),
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFF9CA3AF)),
-                                ),
-                              ],
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              icon: const Icon(Icons.refresh_outlined,
-                                  size: 20),
-                              onPressed: _handleRefresh,
-                              color: const Color(0xFF9CA3AF),
-                            ),
-                          ],
-                        ),
+                      Text(
+                        _greeting(),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827)),
+                      ),
+                      Text(
+                        _humanDate(_selectedDate),
+                        style: const TextStyle(
+                            fontSize: 12, color: Color(0xFF9CA3AF)),
                       ),
                     ],
                   ),
-                ),
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(64),
-                  child: _CalendarStrip(
-                    selectedDate: _selectedDate,
-                    habits: data?.habits ?? [],
-                    activityByDate: _buildActivityMap(data?.activity ?? []),
-                    onSelectDate: _selectDate,
-                    onExpand: () => _openFullCalendar(data),
+                  actions: [
+                    IconButton(
+                      icon: const Icon(Icons.refresh_outlined, size: 20),
+                      tooltip: 'Refresh',
+                      onPressed: _handleRefresh,
+                      color: const Color(0xFF9CA3AF),
+                    ),
+                  ],
+                  bottom: PreferredSize(
+                    preferredSize: const Size.fromHeight(_CalendarStrip.height),
+                    child: _CalendarStrip(
+                      selectedDate: _selectedDate,
+                      habits: data?.habits ?? [],
+                      activityByDate: _buildActivityMap(data?.activity ?? []),
+                      onSelectDate: _selectDate,
+                      onExpand: () => _openFullCalendar(data),
+                    ),
                   ),
                 ),
-              ),
 
-              // ── Pull-to-refresh + content ────────────
-              SliverToBoxAdapter(
-                child: RefreshIndicator(
-                  onRefresh: _handleRefresh,
+                // ── Content ──────────────────────────────
+                SliverToBoxAdapter(
                   child: loading
                       ? const Padding(
                           padding: EdgeInsets.only(top: 80),
@@ -236,8 +229,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               selectedDate: _selectedDate,
                             ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -311,6 +304,9 @@ class _DashboardData {
 // ─────────────────────────────────────────
 
 class _CalendarStrip extends StatefulWidget {
+  /// Divider (1) + day cells (84) + bottom padding (8).
+  static const height = 93.0;
+
   final DateTime selectedDate;
   final List<Habit> habits;
   final Map<String, HabitActivityDay> activityByDate;
@@ -915,6 +911,33 @@ class _DashboardContent extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 16),
+                  if (s.calorieTarget != null && s.proteinTarget != null) ...[
+                    _TargetProgress(
+                      label: 'Calories',
+                      value: caloriesIn,
+                      target: s.calorieTarget!,
+                      unit: 'kcal',
+                      color: const Color(0xFF2563EB),
+                      overColor: const Color(0xFFF59E0B),
+                    ),
+                    const SizedBox(height: 12),
+                    _TargetProgress(
+                      label: 'Protein',
+                      value: totalProtein,
+                      target: s.proteinTarget!,
+                      unit: 'g',
+                      color: const Color(0xFF10B981),
+                    ),
+                    const SizedBox(height: 16),
+                  ] else if (s.date.isNotEmpty) ...[
+                    // An empty date means the summary itself failed to load.
+                    const Text(
+                      'Add your weight in Profile to see your daily targets.',
+                      style: TextStyle(
+                          fontSize: 12, color: Color(0xFF6B7280)),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   NutrientRow(
                     calories: caloriesIn,
                     protein: totalProtein,
@@ -958,7 +981,7 @@ class _DashboardContent extends StatelessWidget {
         // ── Exercises ─────────────────────────────
         SectionHeader(
           title: 'EXERCISES',
-          trailing: Text('${data.exercises.length} sessions',
+          trailing: Text('${data.exercises.length} logged',
               style: const TextStyle(
                   fontSize: 12, color: Color(0xFF9CA3AF))),
         ),
@@ -1095,6 +1118,69 @@ class _SummaryStat extends StatelessWidget {
         Text(label,
             style: const TextStyle(
                 fontSize: 12, color: Color(0xFF6B7280))),
+      ],
+    );
+  }
+}
+
+/// Progress towards a daily target, e.g. "1450 of 2100 kcal" / "650 kcal left".
+class _TargetProgress extends StatelessWidget {
+  final String label;
+  final double value;
+  final int target;
+  final String unit;
+  final Color color;
+
+  /// Set when going over matters; otherwise passing the target is a success.
+  final Color? overColor;
+
+  const _TargetProgress({
+    required this.label,
+    required this.value,
+    required this.target,
+    required this.unit,
+    required this.color,
+    this.overColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final left = target - value.round();
+    final isOver = left < 0 && overColor != null;
+    final barColor = isOver ? overColor! : color;
+    final status = left > 0
+        ? '$left $unit left'
+        : isOver
+            ? '${-left} $unit over'
+            : 'Target reached';
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('${value.round()} of $target $unit',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, color: Color(0xFF6B7280))),
+            ),
+            Text(status,
+                style: const TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w600)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(
+          value: (value / target).clamp(0.0, 1.0),
+          minHeight: 8,
+          borderRadius: BorderRadius.circular(4),
+          color: barColor,
+          backgroundColor: barColor.withValues(alpha: 0.15),
+        ),
       ],
     );
   }

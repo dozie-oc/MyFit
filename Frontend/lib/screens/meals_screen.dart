@@ -4,6 +4,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
 import 'recommendation_sheet.dart';
+import '../widgets/delete_dialog.dart';
 import '../widgets/food_picker_sheet.dart';
 import '../main.dart' show TabActivatedNotifier;
 
@@ -260,12 +261,19 @@ class _MealDetailSheet extends StatelessWidget {
               IconButton(
                 icon: const Icon(Icons.delete_outline,
                     color: Color(0xFFEF4444)),
+                tooltip: 'Delete meal',
                 onPressed: () async {
-                  Navigator.pop(context);
-                  try {
-                    await ApiClient.deleteMeal(meal.id);
-                    onDeleted();
-                  } catch (_) {}
+                  final deleted = await showDeleteDialog(
+                    context,
+                    title: 'Delete this meal?',
+                    message: '${meal.mealType.toUpperCase()} · ${meal.date}, '
+                        '${meal.calories.toStringAsFixed(0)} kcal. '
+                        "This can't be undone.",
+                    onDelete: () => ApiClient.deleteMeal(meal.id),
+                  );
+                  if (!deleted) return;
+                  if (context.mounted) Navigator.pop(context);
+                  onDeleted();
                 },
               ),
             ],

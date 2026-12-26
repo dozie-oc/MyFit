@@ -548,3 +548,43 @@ def test_avoid_list_covers_food_groups(term, blocked, allowed):
 
     assert [n for n in blocked if not matches_avoid(n, [term])] == []
     assert [n for n in allowed if matches_avoid(n, [term])] == []
+
+
+def test_summary_includes_daily_targets(client, auth_headers):
+    url = f"/summary/{date.today().isoformat()}"
+
+    def targets():
+        body = client.get(url, headers=auth_headers).json()
+        return body["calorie_target"], body["protein_target"]
+
+    # 70 kg, no goal yet: maintenance at a moderate activity level
+    assert targets() == (2450, 98)
+
+    client.post(
+        "/goals",
+        json={"goal_type": "build_muscle", "activity_level": "moderately_active"},
+        headers=auth_headers,
+    )
+    assert targets() == (2800, 140)
+
+    # Logging a new weight moves the targets with it
+    client.post(
+        "/weight",
+        json={"date": date.today().isoformat(), "weight": 80},
+        headers=auth_headers,
+    )
+    assert targets() == (3150, 160)
+
+
+def test_summary_has_no_targets_until_weight_is_known(
+    client, session, test_user, auth_headers
+):
+    test_user.weight = None
+    session.add(test_user)
+    session.commit()
+
+    res = client.get(f"/summary/{date.today().isoformat()}", headers=auth_headers)
+    assert res.status_code == 200
+    assert res.json()["calories_in"] == 0
+    assert res.json()["calorie_target"] is None
+    assert res.json()["protein_target"] is None

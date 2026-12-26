@@ -4,18 +4,26 @@ class DailySummary {
   final int caloriesOut;
   final int netCalories;
 
+  /// Daily targets; null until the user's weight is known.
+  final int? calorieTarget;
+  final int? proteinTarget;
+
   const DailySummary({
     required this.date,
     required this.caloriesIn,
     required this.caloriesOut,
     required this.netCalories,
+    this.calorieTarget,
+    this.proteinTarget,
   });
 
   const DailySummary.empty([String defaultDate = ''])
       : date = defaultDate,
         caloriesIn = 0,
         caloriesOut = 0,
-        netCalories = 0;
+        netCalories = 0,
+        calorieTarget = null,
+        proteinTarget = null;
 
   double get caloriesInDouble => caloriesIn.toDouble();
   double get caloriesOutDouble => caloriesOut.toDouble();
@@ -31,6 +39,8 @@ class DailySummary {
       caloriesIn: calIn,
       caloriesOut: calOut,
       netCalories: net,
+      calorieTarget: (json['calorie_target'] as num?)?.round(),
+      proteinTarget: (json['protein_target'] as num?)?.round(),
     );
   }
 }
