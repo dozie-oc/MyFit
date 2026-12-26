@@ -170,16 +170,19 @@ def test_quick_food_hidden_from_lists(client, user_a):
     )
 
 
-def test_recommendations_ignore_custom_foods(client, user_a):
-    a_id = _user_id(client, user_a)
-    _add_food(name="Zzcustom Pie", kind="custom", user_id=a_id,
+def test_recommendations_use_own_foods_but_never_other_users(client, user_a, user_b):
+    _add_food(name="Zzcustom Pie", kind="custom", user_id=_user_id(client, user_a),
               calories_per_100g=200, protein_per_100g=20)
-    res = client.get(
-        "/recommendations/today", params={"type": "meal"}, headers=user_a
-    )
-    assert res.status_code == 200
-    names = [i.get("name", "") for i in res.json().get("items") or []]
-    assert not any("Zzcustom" in n for n in names)
+
+    def suggested(headers):
+        res = client.get(
+            "/recommendations/today", params={"type": "meal"}, headers=headers
+        )
+        assert res.status_code == 200
+        return [i["name"] for i in res.json()["items"]]
+
+    assert suggested(user_a) == ["Zzcustom Pie"]
+    assert suggested(user_b) == []
 
 
 # ── Q2: custom food endpoints ────────────────────────

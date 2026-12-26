@@ -17,7 +17,10 @@ from src.models import (
     Exercise,
     ExerciseCatalogItem,
     FoodItem,
+    FoodPortion,
     Meal,
+    MealItem,
+    RecipeIngredient,
     User,
     UserGoal,
     WorkoutSession,
@@ -33,7 +36,10 @@ from src.services.food_access import (
     _word_in_text,
     matches_avoid,
     parse_avoid_terms,
+    visible_food,
+    visible_portion,
 )
+from src.services.meal_suggestions import has_any_role, suggest_meal
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -161,6 +167,71 @@ def _determine_next_meal_type(today_meals: list[Meal]) -> str:
     return "snack"
 
 
+def _allowed_foods(
+    session: Session, user_id: int, dietary_pref: str, avoid_list: list[str]
+) -> list[FoodItem]:
+    """Shared and own foods that respect the user's diet and foods to avoid."""
+    foods = session.exec(
+        select(FoodItem).where(*visible_food(user_id)).order_by(FoodItem.id)
+    ).all()
+
+    # A recipe's name rarely says what is in it, so check its ingredients too.
+    ingredients: dict[int, list[str]] = {}
+    for recipe_id, name in session.exec(
+        select(RecipeIngredient.recipe_food_id, FoodItem.name)
+        .join(FoodItem, FoodItem.id == RecipeIngredient.ingredient_food_id)
+        .where(RecipeIngredient.recipe_food_id.in_([f.id for f in foods if f.kind == "recipe"]))
+    ):
+        ingredients.setdefault(recipe_id, []).append(name)
+
+    return [
+        f for f in foods
+        if all(
+            _is_food_allowed(name, dietary_pref, avoid_list)
+            for name in [f.name, *ingredients.get(f.id, [])]
+        )
+    ]
+
+
+def _dishes_for_meal(
+    session: Session, user_id: int, dishes: list[FoodItem], meal_type: str
+) -> list[FoodItem]:
+    """
+    The user's own dishes that suit this meal: ones they have eaten at it
+    before, plus recipes they have never logged for lunch or dinner.
+    """
+    eaten_at: dict[int, set[str]] = {}
+    for food_id, logged_type in session.exec(
+        select(MealItem.food_id, Meal.meal_type)
+        .join(Meal, Meal.id == MealItem.meal_id)
+        .where(
+            Meal.user_id == user_id,
+            Meal.deleted_at.is_(None),
+            MealItem.deleted_at.is_(None),
+            MealItem.food_id.in_([f.id for f in dishes]),
+        )
+        .distinct()
+    ):
+        eaten_at.setdefault(food_id, set()).add((logged_type or "").lower())
+
+    return [
+        f for f in dishes
+        if meal_type in eaten_at.get(f.id, ())
+        or (f.kind == "recipe" and f.id not in eaten_at and meal_type in ("lunch", "dinner"))
+    ]
+
+
+def _food_ids_in(session: Session, meals: list[Meal]) -> set[int]:
+    return set(
+        session.exec(
+            select(MealItem.food_id).where(
+                MealItem.meal_id.in_([m.id for m in meals]),
+                MealItem.deleted_at.is_(None),
+            )
+        )
+    )
+
+
 def _recommend_meal(
     session: Session,
     user: User,
@@ -168,29 +239,18 @@ def _recommend_meal(
     today_meals: list[Meal],
     cal_remaining: float,
     protein_remaining: float,
+    today: Date,
 ) -> RecommendationResponse:
     """
-    Pick a coherent meal combination (e.g. Rice + Chicken + Eggs) from the database
-    that fits the remaining nutritional budget and dietary preferences.
+    Suggest the next meal from the shared foods and the user's own, within
+    their dietary preferences and the calories they have left.
     """
     next_meal = _determine_next_meal_type(today_meals)
     goal_type = (goal.goal_type if goal else None) or "maintain_weight"
     dietary_pref = (goal.dietary_preference or "").lower().strip() if goal else ""
     avoid_list = parse_avoid_terms(goal.foods_to_avoid if goal else "")
 
-    # Load all available active foods
-    all_foods: list[FoodItem] = session.exec(
-        select(FoodItem).where(
-            FoodItem.deleted_at.is_(None),
-            FoodItem.user_id.is_(None),
-            FoodItem.kind == "catalog",
-        )
-    ).all()
-
-    allowed_foods = [
-        f for f in all_foods
-        if _is_food_allowed(f.name, dietary_pref, avoid_list)
-    ]
+    allowed_foods = _allowed_foods(session, user.id, dietary_pref, avoid_list)
 
     if not allowed_foods:
         return RecommendationResponse(
@@ -205,100 +265,41 @@ def _recommend_meal(
             items=[],
         )
 
-    # Classify allowed foods into functional meal roles
-    def _find_food(keywords: list[str]) -> FoodItem | None:
-        for kw in keywords:
-            for f in allowed_foods:
-                if kw in f.name.lower():
-                    return f
-        return None
+    own_dishes = [
+        f for f in allowed_foods
+        if f.kind == "recipe" or (f.kind == "custom" and not has_any_role(f))
+    ]
+    dish_ids = {f.id for f in own_dishes}
 
-    # Role definitions:
-    # Breakfast components
-    oatmeal_food = _find_food(["oatmeal", "oat", "porridge", "cereal"])
-    banana_food = _find_food(["banana", "apple", "berry", "fruit"])
-    yogurt_food = _find_food(["greek yogurt", "yogurt"])
-    egg_food = _find_food(["boiled egg", "egg"])
-
-    # Lunch/Dinner components
-    rice_food = _find_food(["brown rice", "rice", "quinoa", "potato", "pasta", "bread"])
-    chicken_food = _find_food(["chicken breast", "chicken", "turkey", "beef"])
-    salmon_food = _find_food(["salmon fillet", "salmon", "fish", "tuna"])
-    tofu_food = _find_food(["tofu", "beans", "lentils"])
-
-    selected_items: list[tuple[FoodItem, float, str]] = []  # (food, grams, description)
-    meal_calorie_cap = min(cal_remaining, 750.0)
-
-    if next_meal == "breakfast":
-        # Realistic breakfast combination: Oatmeal + Fruit + Yogurt/Egg
-        if oatmeal_food:
-            oat_g = 60.0 if cal_remaining < 400 else 100.0
-            selected_items.append((oatmeal_food, oat_g, f"{int(oat_g)}g bowl"))
-        if banana_food:
-            selected_items.append((banana_food, 118.0, "1 medium banana (118g)"))
-        if yogurt_food:
-            yog_g = 150.0 if cal_remaining > 350 else 100.0
-            selected_items.append((yogurt_food, yog_g, f"{int(yog_g)}g cup"))
-        elif egg_food:
-            selected_items.append((egg_food, 100.0, "2 boiled eggs (100g)"))
-    elif next_meal in ("lunch", "dinner"):
-        # Realistic lunch/dinner combination: Carb (Rice) + Protein (Chicken/Salmon/Tofu) + Side (Egg/Yogurt)
-        # Primary protein
-        main_protein = None
-        if dietary_pref in ("vegetarian", "vegan"):
-            main_protein = tofu_food or egg_food
-        elif dietary_pref == "pescatarian":
-            main_protein = salmon_food or egg_food
-        else:
-            main_protein = chicken_food or salmon_food or egg_food
-
-        # Carb base
-        carb_base = rice_food or oatmeal_food
-
-        if carb_base:
-            rice_g = 150.0 if cal_remaining < 500 else 200.0
-            selected_items.append((carb_base, rice_g, f"{int(rice_g)}g cooked"))
-        if main_protein:
-            prot_g = 120.0 if cal_remaining < 500 else 170.0
-            selected_items.append((main_protein, prot_g, f"{int(prot_g)}g serving"))
-        # Complementary side (e.g. Boiled Egg)
-        if egg_food and egg_food.id != (main_protein.id if main_protein else None) and cal_remaining >= 500:
-            selected_items.append((egg_food, 50.0, "1 large egg (50g)"))
-        elif yogurt_food and yogurt_food.id != (main_protein.id if main_protein else None) and cal_remaining >= 450:
-            selected_items.append((yogurt_food, 100.0, "100g serving"))
-    else:  # snack
-        # Lighter snack combination
-        if yogurt_food and banana_food and cal_remaining >= 250:
-            selected_items.append((yogurt_food, 150.0, "150g cup"))
-            selected_items.append((banana_food, 118.0, "1 medium banana"))
-        elif egg_food and cal_remaining >= 150:
-            selected_items.append((egg_food, 100.0, "2 boiled eggs (100g)"))
-        elif banana_food:
-            selected_items.append((banana_food, 118.0, "1 medium banana (118g)"))
-        elif yogurt_food:
-            selected_items.append((yogurt_food, 150.0, "150g cup"))
-
-    # Fallback if specific archetype foods were not found: pick top 1-3 allowed foods
-    if not selected_items:
-        # Sort allowed foods by protein density
-        allowed_foods.sort(
-            key=lambda f: f.protein_per_100g / max(f.calories_per_100g, 1),
-            reverse=True,
+    portions: dict[int, FoodPortion] = {}
+    for portion in session.exec(
+        select(FoodPortion)
+        .where(
+            FoodPortion.food_id.in_([f.id for f in allowed_foods]),
+            visible_portion(user.id),
         )
-        accum_cal = 0.0
-        for f in allowed_foods[:3]:
-            if accum_cal >= meal_calorie_cap:
-                break
-            serving_g = min(150.0, max(50.0, (meal_calorie_cap - accum_cal) / max(f.calories_per_100g, 1) * 100))
-            nutr = _nutrition_per_grams(f, serving_g)
-            selected_items.append((f, serving_g, f"{int(serving_g)}g serving"))
-            accum_cal += nutr["calories"]
+        .order_by(FoodPortion.id)
+    ):
+        portions.setdefault(portion.food_id, portion)
+
+    selected_items = suggest_meal(
+        meal_type=next_meal,
+        # With nothing else to go on, even an unlogged food of theirs will do.
+        foods=[f for f in allowed_foods if f.id not in dish_ids] or allowed_foods,
+        dishes=_dishes_for_meal(session, user.id, own_dishes, next_meal),
+        portions=portions,
+        calories_left=cal_remaining,
+        today=today,
+        user_id=user.id,
+        eaten_today=_food_ids_in(session, today_meals),
+    )
 
     # Build response items
     items = []
     total_meal_cal = 0.0
     total_meal_protein = 0.0
-    for food, g, desc in selected_items:
+    for item in selected_items:
+        food, g = item.food, item.grams
         nutr = _nutrition_per_grams(food, g)
         total_meal_cal += nutr["calories"]
         total_meal_protein += nutr["protein"]
@@ -313,11 +314,11 @@ def _recommend_meal(
                 quantity=g,
                 unit="g",
                 gram_weight=g,
-                description=desc,
+                description=item.description,
             )
         )
 
-    combo_names = " + ".join(f.name for f, _, _ in selected_items)
+    combo_names = " + ".join(item.food.name for item in selected_items)
     reason = (
         f"Based on your '{goal_type.replace('_', ' ')}' goal and remaining budget "
         f"({int(cal_remaining)} kcal, {int(protein_remaining)}g protein). "
@@ -527,7 +528,7 @@ def get_recommendation(
                 items=[],
             )
         return _recommend_meal(
-            session, user, goal, today_meals, cal_remaining, protein_remaining
+            session, user, goal, today_meals, cal_remaining, protein_remaining, today
         )
 
     # ── General recommendation (rec_type is None) ───────────────
@@ -571,7 +572,7 @@ def get_recommendation(
 
     if not today_meals and sessions_today == 0:
         return _recommend_meal(
-            session, user, goal, today_meals, cal_remaining, protein_remaining
+            session, user, goal, today_meals, cal_remaining, protein_remaining, today
         )
 
     # Case 4: Breakfast or lunch logged, but workout not completed yet
@@ -584,13 +585,13 @@ def get_recommendation(
     # Case 5: Exercise done, next meal needed
     if exercise_done and not nutrition_done and cal_remaining >= MIN_CALORIE_REMAINING:
         return _recommend_meal(
-            session, user, goal, today_meals, cal_remaining, protein_remaining
+            session, user, goal, today_meals, cal_remaining, protein_remaining, today
         )
 
     # Case 6: Nutrition not done, calories remain
     if not nutrition_done and cal_remaining >= MIN_CALORIE_REMAINING:
         return _recommend_meal(
-            session, user, goal, today_meals, cal_remaining, protein_remaining
+            session, user, goal, today_meals, cal_remaining, protein_remaining, today
         )
 
     # Case 7: Nutrition is done, but exercise remains
