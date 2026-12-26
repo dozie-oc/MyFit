@@ -882,6 +882,14 @@ class ExerciseHistoryOut(BaseModel):
     times_logged: int = 0
 
 
+class ExerciseProgressOut(BaseModel):
+    """The best set of an exercise on one day."""
+
+    date: date
+    best_weight_kg: float
+    best_est_1rm: float
+
+
 # ============================================================
 # TRAINING ADEQUACY
 # ============================================================

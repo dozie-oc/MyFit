@@ -7,6 +7,7 @@ import '../theme.dart';
 import '../widgets/delete_dialog.dart';
 import '../widgets/workout.dart';
 import 'custom_exercise_screen.dart';
+import 'exercise_progress_screen.dart';
 import 'recommendation_sheet.dart';
 import '../main.dart' show TabActivatedNotifier;
 
@@ -339,6 +340,22 @@ class _ExerciseCard extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (weight != null && weight > 0) ...[
+                        GestureDetector(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  ExerciseProgressScreen(exercise: exercise),
+                            ),
+                          ),
+                          child: const Icon(Icons.show_chart,
+                              size: 18,
+                              color: Color(0xFF9CA3AF),
+                              semanticLabel: 'See progress'),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                       GestureDetector(
                         onTap: () async {
                           final updated = await showModalBottomSheet<bool>(

@@ -23,6 +23,7 @@ from src.schemas import (
     ExerciseLogUpdate,
     ExerciseMuscleMappingOut,
     ExerciseOut,
+    ExerciseProgressOut,
     TrainingAdequacyResponse,
     MuscleGroupStatus,
     WorkoutSessionCreate,
@@ -836,6 +837,62 @@ def get_exercises(
     return [_to_out(e) for e in exercises]
 
 
+def _get_logs_of_exercise(
+    session: Session,
+    user_id: int,
+    exercise_catalog_id: int | None,
+    name: str | None,
+) -> list[Exercise]:
+    """Every log of one exercise, by catalogue id or else by name, newest first."""
+    if exercise_catalog_id is None and (name is None or not name.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Either exercise_catalog_id or name must be provided.",
+        )
+
+    conds = [
+        Exercise.user_id == user_id,
+        Exercise.deleted_at.is_(None),
+    ]
+    if exercise_catalog_id is not None:
+        conds.append(Exercise.exercise_catalog_id == exercise_catalog_id)
+    else:
+        conds.append(func.lower(Exercise.name) == name.strip().lower())
+
+    return session.exec(
+        select(Exercise)
+        .where(*conds)
+        .order_by(Exercise.date.desc(), Exercise.id.desc())
+    ).all()
+
+
+@router.get(
+    "/progress",
+    response_model=list[ExerciseProgressOut],
+)
+def get_exercise_progress(
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    exercise_catalog_id: int | None = None,
+    name: str | None = None,
+):
+    """The best weight and estimated max of each day the exercise was done, oldest first."""
+    logs = _get_logs_of_exercise(session, current_user.id, exercise_catalog_id, name)
+
+    days: dict[date, ExerciseProgressOut] = {}
+    for log in reversed(logs):
+        est_1rm = _est_1rm(log.weight_kg, log.reps)
+        if est_1rm <= 0:
+            continue
+        day = days.setdefault(
+            log.date,
+            ExerciseProgressOut(date=log.date, best_weight_kg=0, best_est_1rm=0),
+        )
+        day.best_weight_kg = max(day.best_weight_kg, round(log.weight_kg, 1))
+        day.best_est_1rm = max(day.best_est_1rm, round(est_1rm, 1))
+    return list(days.values())
+
+
 @router.get(
     "/last",
     response_model=ExerciseHistoryOut,
@@ -846,26 +903,7 @@ def get_exercise_history(
     exercise_catalog_id: int | None = None,
     name: str | None = None,
 ):
-    if exercise_catalog_id is None and (name is None or not name.strip()):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Either exercise_catalog_id or name must be provided.",
-        )
-
-    conds = [
-        Exercise.user_id == current_user.id,
-        Exercise.deleted_at.is_(None),
-    ]
-    if exercise_catalog_id is not None:
-        conds.append(Exercise.exercise_catalog_id == exercise_catalog_id)
-    else:
-        conds.append(func.lower(Exercise.name) == name.strip().lower())
-
-    logs = session.exec(
-        select(Exercise)
-        .where(*conds)
-        .order_by(Exercise.date.desc(), Exercise.id.desc())
-    ).all()
+    logs = _get_logs_of_exercise(session, current_user.id, exercise_catalog_id, name)
 
     if not logs:
         return ExerciseHistoryOut(
@@ -875,10 +913,7 @@ def get_exercise_history(
             times_logged=0,
         )
 
-    weighted = [
-        e for e in logs
-        if e.weight_kg is not None and e.weight_kg > 0 and e.reps is not None and e.reps > 0
-    ]
+    weighted = [e for e in logs if _est_1rm(e.weight_kg, e.reps) > 0]
     best_w = round(max(e.weight_kg for e in weighted), 1) if weighted else None
     best_1rm = round(max(_est_1rm(e.weight_kg, e.reps) for e in weighted), 1) if weighted else None
 

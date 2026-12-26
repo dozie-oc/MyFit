@@ -2423,3 +2423,32 @@ def test_workout_times_say_they_are_utc(client, auth_headers):
         time = datetime.fromisoformat(workout[field])
         assert time.utcoffset() == timedelta(0)
         assert before <= time <= datetime.now(timezone.utc)
+
+
+def test_exercise_progress_has_the_best_of_each_day(client, auth_headers):
+    def log(day, name="Deadlift", **fields):
+        res = client.post(
+            "/exercises",
+            json={"date": day, "name": name, "category": "strength", "sets": 3, **fields},
+            headers=auth_headers,
+        )
+        assert res.status_code == 201
+        return res.json()["id"]
+
+    log("2026-03-09", weight_kg=110, reps=3)
+    log("2026-03-02", weight_kg=100, reps=5)
+    # The heaviest set and the best estimated max can be different sets.
+    log("2026-03-02", weight_kg=90, reps=12)
+    log("2026-03-05", reps=20)  # no weight
+    log("2026-03-06", name="Row", weight_kg=60, reps=10)
+    deleted = log("2026-03-12", weight_kg=500, reps=1)
+    client.delete(f"/exercises/{deleted}", headers=auth_headers)
+
+    res = client.get("/exercises/progress", params={"name": "deadlift"}, headers=auth_headers)
+
+    assert res.status_code == 200
+    assert res.json() == [
+        {"date": "2026-03-02", "best_weight_kg": 100, "best_est_1rm": 126},
+        {"date": "2026-03-09", "best_weight_kg": 110, "best_est_1rm": 121},
+    ]
+    assert client.get("/exercises/progress", headers=auth_headers).status_code == 422

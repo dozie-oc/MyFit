@@ -5,6 +5,7 @@ import '../services/api_client.dart';
 import '../auth_state.dart';
 import '../theme.dart';
 import 'goal_screen.dart';
+import '../widgets/line_chart.dart';
 import '../widgets/server_settings_dialog.dart';
 import '../main.dart' show TabActivatedNotifier;
 
@@ -388,6 +389,28 @@ class _ProfileContentState extends State<_ProfileContent> {
             ),
           ),
           const SizedBox(height: 8),
+          if (sortedLogs.length > 1) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: LineChart(
+                    dates: [
+                      for (final l in sortedLogs.reversed)
+                        DateTime.parse(l.date),
+                    ],
+                    series: [
+                      ChartSeries('Weight', const Color(0xFF2563EB),
+                          [for (final l in sortedLogs.reversed) l.weight]),
+                    ],
+                    target: widget.data.goal.targetWeight,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Card(

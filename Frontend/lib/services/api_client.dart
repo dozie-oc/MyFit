@@ -556,18 +556,26 @@ class ApiClient {
     return Exercise.fromJson(res as Map<String, dynamic>);
   }
 
+  static Map<String, String> _exerciseParams(int? catalogId, String? name) => {
+        if (catalogId != null) 'exercise_catalog_id': catalogId.toString(),
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      };
+
+  /// The best set of each day this exercise was done, oldest first.
+  static Future<List<ExerciseProgress>> getExerciseProgress({
+    int? catalogId,
+    String? name,
+  }) async {
+    final res =
+        await get('/exercises/progress', _exerciseParams(catalogId, name));
+    return _list(res, ExerciseProgress.fromJson);
+  }
+
   static Future<ExerciseHistory> getExerciseHistory({
     int? catalogId,
     String? name,
   }) async {
-    final params = <String, String>{};
-    if (catalogId != null) {
-      params['exercise_catalog_id'] = catalogId.toString();
-    }
-    if (name != null && name.trim().isNotEmpty) {
-      params['name'] = name.trim();
-    }
-    final res = await get('/exercises/last', params);
+    final res = await get('/exercises/last', _exerciseParams(catalogId, name));
     return ExerciseHistory.fromJson(res as Map<String, dynamic>);
   }
 

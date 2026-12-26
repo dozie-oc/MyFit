@@ -98,3 +98,23 @@ class ExerciseHistory {
     );
   }
 }
+
+/// The best set of an exercise on one day.
+class ExerciseProgress {
+  final DateTime date;
+  final double bestWeightKg;
+  final double bestEst1rm;
+
+  const ExerciseProgress({
+    required this.date,
+    required this.bestWeightKg,
+    required this.bestEst1rm,
+  });
+
+  factory ExerciseProgress.fromJson(Map<String, dynamic> json) =>
+      ExerciseProgress(
+        date: DateTime.parse(json['date'] as String),
+        bestWeightKg: (json['best_weight_kg'] as num).toDouble(),
+        bestEst1rm: (json['best_est_1rm'] as num).toDouble(),
+      );
+}
