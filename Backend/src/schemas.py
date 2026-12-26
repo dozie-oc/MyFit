@@ -1,7 +1,7 @@
-from datetime import date, date as Date, datetime
-from typing import Literal
+from datetime import date, date as Date, datetime, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.exercise_catalog_data import EQUIPMENT, LEVELS, MUSCLE_GROUPS
 
@@ -851,6 +851,14 @@ class WorkoutSessionUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+# SQLite drops the time zone. Without it, apps read the time as local.
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
+
+
 class WorkoutSessionOut(BaseModel):
     """Public representation of a workout session."""
 
@@ -859,8 +867,8 @@ class WorkoutSessionOut(BaseModel):
     id: int
     user_id: int
     date: date
-    started_at: datetime
-    completed_at: datetime | None = None
+    started_at: UtcDatetime | None = None
+    completed_at: UtcDatetime | None = None
     status: str
     notes: str | None = None
 

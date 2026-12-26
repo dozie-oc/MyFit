@@ -2404,3 +2404,22 @@ def test_workout_session_notes_are_saved(client, auth_headers):
     )
     assert updated.status_code == 200
     assert updated.json()["notes"] == "legs and core"
+
+
+def test_workout_times_say_they_are_utc(client, auth_headers):
+    """Without an offset the app would read them as local time."""
+    from datetime import datetime, timedelta, timezone
+
+    before = datetime.now(timezone.utc)
+    created = client.post("/exercises/sessions", json={}, headers=auth_headers).json()
+    client.patch(
+        f"/exercises/sessions/{created['id']}",
+        json={"status": "completed"},
+        headers=auth_headers,
+    )
+    [workout] = client.get("/exercises/sessions", headers=auth_headers).json()
+
+    for field in ("started_at", "completed_at"):
+        time = datetime.fromisoformat(workout[field])
+        assert time.utcoffset() == timedelta(0)
+        assert before <= time <= datetime.now(timezone.utc)

@@ -535,6 +535,21 @@ class ApiClient {
     return _list(res, Exercise.fromJson);
   }
 
+  static Future<List<WorkoutSession>> getWorkouts() async {
+    final res = await get('/exercises/sessions');
+    return _list(res, WorkoutSession.fromJson);
+  }
+
+  static Future<void> startWorkout(String date) async {
+    await post('/exercises/sessions', {'date': date});
+    notifyDataChanged({DataScope.exercises});
+  }
+
+  static Future<void> updateWorkout(int id, Map<String, dynamic> body) async {
+    await patch('/exercises/sessions/$id', body);
+    notifyDataChanged({DataScope.exercises});
+  }
+
   static Future<Exercise> createExercise(Map<String, dynamic> body) async {
     final res = await post('/exercises', body);
     notifyDataChanged({DataScope.exercises});

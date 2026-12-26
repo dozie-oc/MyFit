@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/api_client.dart';
 import '../theme.dart';
 import '../widgets/delete_dialog.dart';
+import '../widgets/workout.dart';
 import 'custom_exercise_screen.dart';
 import 'recommendation_sheet.dart';
 import '../main.dart' show TabActivatedNotifier;
@@ -21,14 +22,19 @@ class ExercisesScreen extends StatefulWidget {
   State<ExercisesScreen> createState() => _ExercisesScreenState();
 }
 
+typedef _ExerciseLog = ({
+  List<Exercise> exercises,
+  List<WorkoutSession> workouts,
+});
+
 class _ExercisesScreenState extends State<ExercisesScreen> {
-  late Future<List<Exercise>> _future;
+  late Future<_ExerciseLog> _future;
   String _selectedCategory = 'all';
 
   @override
   void initState() {
     super.initState();
-    _future = ApiClient.getExercises();
+    _future = _load();
     ApiClient.addDataListener(_onDataChanged, {DataScope.exercises});
     widget.tabNotifier?.addListener(_onTabActivated);
   }
@@ -38,6 +44,13 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
     ApiClient.removeDataListener(_onDataChanged);
     widget.tabNotifier?.removeListener(_onTabActivated);
     super.dispose();
+  }
+
+  Future<_ExerciseLog> _load() async {
+    final exercises = ApiClient.getExercises();
+    final workouts = ApiClient.getWorkouts();
+    await Future.wait([exercises, workouts]);
+    return (exercises: await exercises, workouts: await workouts);
   }
 
   void _onDataChanged() {
@@ -51,7 +64,7 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
   void _reload() {
     if (mounted) {
       setState(() {
-        _future = ApiClient.getExercises();
+        _future = _load();
       });
     }
   }
@@ -63,6 +76,16 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return FutureBuilder<_ExerciseLog>(future: _future, builder: _buildScreen);
+  }
+
+  Widget _buildScreen(BuildContext context, AsyncSnapshot<_ExerciseLog> snap) {
+    // While reloading, this is still the previous data, so the card stays put.
+    final log = snap.data;
+    final now = DateTime.now();
+    final current =
+        log?.workouts.where((w) => w.isInProgress(now)).firstOrNull;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Exercises'),
@@ -76,7 +99,9 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
                 shape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.vertical(
                         top: Radius.circular(16))),
-                builder: (_) => const _LogExerciseSheet(),
+                builder: (_) => _LogExerciseSheet(
+                  date: current == null ? null : DateTime.parse(current.date),
+                ),
               );
               if (created == true) _reload();
             },
@@ -88,6 +113,16 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
         children: [
           // Training adequacy status banner
           const _TrainingAdequacyBanner(),
+          if (current != null)
+            WorkoutCard(
+              key: ValueKey(current.id),
+              workout: current,
+              exerciseCount: log!.exercises
+                  .where((e) => e.workoutSessionId == current.id)
+                  .length,
+            )
+          else if (log != null)
+            const StartWorkoutButton(),
           // Category filter chips
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -122,56 +157,62 @@ class _ExercisesScreenState extends State<ExercisesScreen> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: FutureBuilder<List<Exercise>>(
-              future: _future,
-              builder: (context, snap) {
-                if (snap.connectionState == ConnectionState.waiting) {
-                  return const LoadingView();
-                }
-                if (snap.hasError) {
-                  return ErrorView(
-                      message: snap.error.toString(), onRetry: _reload);
-                }
-                final allExercises = snap.data ?? [];
-                final exercises = _selectedCategory == 'all'
-                    ? allExercises
-                    : allExercises
-                        .where((e) => e.category.toLowerCase() == _selectedCategory)
-                        .toList();
-
-                if (exercises.isEmpty) {
-                  return RefreshIndicator(
-                    onRefresh: _handleRefresh,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        const SizedBox(height: 100),
-                        EmptyView(
-                            message: _selectedCategory == 'all'
-                                ? 'No exercises logged. Tap + to log one.'
-                                : 'No $_selectedCategory exercises logged yet.',
-                            icon: Icons.fitness_center),
-                      ],
-                    ),
-                  );
-                }
-                return RefreshIndicator(
-                  onRefresh: _handleRefresh,
-                  child: ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.only(top: 8, bottom: 80),
-                    itemCount: exercises.length,
-                    itemBuilder: (_, i) => _ExerciseCard(
-                      exercise: exercises[i],
-                      onDeleted: _reload,
-                      onEdited: _reload,
-                    ),
-                  ),
-                );
-              },
-            ),
+            child: _buildList(snap),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildList(AsyncSnapshot<_ExerciseLog> snap) {
+    if (snap.connectionState == ConnectionState.waiting) {
+      return const LoadingView();
+    }
+    if (snap.hasError) {
+      return ErrorView(message: snap.error.toString(), onRetry: _reload);
+    }
+    final log = snap.requireData;
+    final exercises = _selectedCategory == 'all'
+        ? log.exercises
+        : log.exercises
+            .where((e) => e.category.toLowerCase() == _selectedCategory)
+            .toList();
+
+    if (exercises.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _handleRefresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 100),
+            EmptyView(
+                message: _selectedCategory == 'all'
+                    ? 'No exercises logged. Tap + to log one.'
+                    : 'No $_selectedCategory exercises logged yet.',
+                icon: Icons.fitness_center),
+          ],
+        ),
+      );
+    }
+    final groups = WorkoutGroup.from(exercises, log.workouts);
+    return RefreshIndicator(
+      onRefresh: _handleRefresh,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 80),
+        itemCount: groups.length,
+        itemBuilder: (_, i) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            WorkoutHeader(group: groups[i]),
+            for (final exercise in groups[i].exercises)
+              _ExerciseCard(
+                exercise: exercise,
+                onDeleted: _reload,
+                onEdited: _reload,
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -274,28 +315,14 @@ class _ExerciseCard extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                             fontSize: 14)),
                     const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Text(date,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF9CA3AF))),
-                        if (details.isNotEmpty) ...[
-                          const Text(' · ',
-                              style: TextStyle(
-                                  color: Color(0xFF9CA3AF))),
-                          Expanded(
-                            child: Text(
-                              details.join(' · '),
-                              style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF6B7280)),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                    // The date is in the workout's header.
+                    if (details.isNotEmpty)
+                      Text(
+                        details.join(' · '),
+                        style: const TextStyle(
+                            fontSize: 12, color: Color(0xFF6B7280)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                   ],
                 ),
               ),
@@ -364,7 +391,8 @@ class _ExerciseCard extends StatelessWidget {
 
 class _LogExerciseSheet extends StatefulWidget {
   final Exercise? existing;
-  const _LogExerciseSheet({this.existing});
+  final DateTime? date;
+  const _LogExerciseSheet({this.existing, this.date});
 
   @override
   State<_LogExerciseSheet> createState() => _LogExerciseSheetState();
@@ -389,7 +417,7 @@ class _LogExerciseSheetState extends State<_LogExerciseSheet> {
   Timer? _historyDebounce;
   ExerciseHistory? _history;
 
-  DateTime _date = DateTime.now();
+  late DateTime _date = widget.date ?? DateTime.now();
   bool _saving = false;
 
   @override
@@ -1073,7 +1101,7 @@ class _LogExerciseSheetState extends State<_LogExerciseSheet> {
                             strokeWidth: 2, color: Colors.white))
                     : Text(widget.existing != null
                         ? 'Save Changes'
-                        : 'Log Workout'),
+                        : 'Log Exercise'),
               ),
             ),
             const SizedBox(height: 16),

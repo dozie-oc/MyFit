@@ -9,3 +9,4 @@ export 'recipe.dart';
 export 'recommendation.dart';
 export 'training.dart';
 export 'weight_log.dart';
+export 'workout_session.dart';

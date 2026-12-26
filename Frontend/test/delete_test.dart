@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:myfit_app/screens/exercises_screen.dart';
 import 'package:myfit_app/screens/meals_screen.dart';
+import 'package:myfit_app/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response json(Object body, [int status = 200]) =>
@@ -36,6 +37,7 @@ class FakeServer {
           {'id': 9, 'date': '2026-12-26', 'name': 'Squat'},
       ]);
     }
+    if (path == '/exercises/sessions') return json(<Object>[]);
     return json(<String, Object>{});
   }
 }
@@ -54,7 +56,7 @@ void main() {
   Future<void> run(WidgetTester tester, Widget screen, FakeServer server,
           Future<void> Function() body) =>
       http.runWithClient(() async {
-        await tester.pumpWidget(MaterialApp(home: screen));
+        await tester.pumpWidget(MaterialApp(theme: appTheme, home: screen));
         await settle(tester);
         await body();
       }, () => MockClient(server.handle));

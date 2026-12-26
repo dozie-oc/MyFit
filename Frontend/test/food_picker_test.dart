@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:myfit_app/widgets/food_picker_sheet.dart';
+import 'package:myfit_app/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response json(Object body, [int status = 200]) =>
@@ -80,6 +81,7 @@ void main() {
     PickedFoodItem? picked;
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(
+        theme: appTheme,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async => picked = await showModalBottomSheet(
